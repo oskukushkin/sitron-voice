@@ -1,0 +1,11 @@
+graphify-out/
+.graphify/
+.DS_Store
+.env*
+*.pem
+*.key
+/voice-sim
+/gateway
+/voice-gateway
+/voice-lab
+voice.json

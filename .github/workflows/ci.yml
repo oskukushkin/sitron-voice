@@ -1,0 +1,52 @@
+name: Go CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: "off"
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify modules
+        run: go mod download && go mod verify
+      - name: Vet
+        run: go vet ./...
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
+      - name: Build
+        run: |
+          go build -trimpath ./...
+          go build -trimpath -o "$RUNNER_TEMP/voice-sim" ./cmd/voice-sim
+      - name: Smoke simulator
+        run: |
+          printf '%s\n' '{"op":"snapshot"}' | "$RUNNER_TEMP/voice-sim" > "$RUNNER_TEMP/voice-sim.jsonl"
+          python3 -c 'import json,sys; [row]=list(map(json.loads,sys.stdin)); assert "error" not in row and not row["state"]["calls"] and not row["state"]["managers"]' < "$RUNNER_TEMP/voice-sim.jsonl"
+      - name: Smoke loopback SIP laboratory
+        run: go run ./cmd/voice-lab
+      - name: Gateway rejects missing and empty config
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/voice-gateway" ./cmd/voice-gateway
+          config_dir="$(mktemp -d)"
+          umask 077
+          printf '{}\n' > "$config_dir/empty.json"
+          for config in "$config_dir/missing.json" "$config_dir/empty.json"; do
+            status=0
+            "$RUNNER_TEMP/voice-gateway" -config "$config" || status=$?
+            test "$status" -eq 2
+          done
